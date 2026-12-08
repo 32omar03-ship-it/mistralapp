@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Download-Manager als Web-App: gestückelte, pausierbare Downloads im Browser.",
   "scripts": {
-    "start": "python3 -m http.server 8080",
+    "start": "node server.js",
     "test": "node test/engine.mjs"
   },
   "devDependencies": {

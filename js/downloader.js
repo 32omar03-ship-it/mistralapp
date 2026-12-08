@@ -8,12 +8,26 @@ export const DEFAULT_SETTINGS = {
   maxParts: 8,
   pieceSize: 512 * 1024,
   speedLimit: 0,
-  proxy: ''
+  proxy: '',
+  allowPublicProxies: true,
+  publicProxies: null
 };
 
 const MAX_PARTS = 16;
 const MAX_CONCURRENT = 5;
 const pad = n => String(n).padStart(20, '0');
+
+export const DEFAULT_PUBLIC_PROXIES = [
+  'https://corsproxy.io/?url={url}',
+  'https://api.codetabs.com/v1/proxy?quest={url}',
+  'https://api.allorigins.win/raw?url={url}'
+];
+
+function sameOriginProxy() {
+  if (typeof location === 'undefined') return null;
+  if (!/^https?:$/.test(location.protocol)) return null;
+  return location.origin + '/proxy?url={url}';
+}
 
 export function categorize(filename) {
   const ext = (filename.includes('.') ? filename.split('.').pop() : '').toLowerCase();
@@ -72,7 +86,28 @@ export class DownloadEngine {
     s.pieceSize = Math.min(8 * 1024 * 1024, Math.max(64 * 1024, patch.pieceSize | 0 || 512 * 1024));
     s.speedLimit = Math.max(0, patch.speedLimit | 0);
     s.proxy = String(patch.proxy || '').trim();
+    s.allowPublicProxies = patch.allowPublicProxies !== false;
+    if (Array.isArray(patch.publicProxies)) s.publicProxies = patch.publicProxies;
     return db.saveSettings(s);
+  }
+
+  _candidates() {
+    const list = [];
+    if (this.settings.proxy) list.push(this.settings.proxy);
+    list.push('direct');
+    const so = sameOriginProxy();
+    if (so && !list.includes(so)) list.push(so);
+    if (this.settings.allowPublicProxies !== false) {
+      for (const p of (this.settings.publicProxies || DEFAULT_PUBLIC_PROXIES)) {
+        if (!list.includes(p)) list.push(p);
+      }
+    }
+    return list;
+  }
+
+  urlFor(url, via) {
+    if (!via || via === 'direct') return url;
+    return via.includes('{url}') ? via.replace('{url}', encodeURIComponent(url)) : via + url;
   }
 
   async add(url, filename) {
@@ -157,49 +192,66 @@ export class DownloadEngine {
     });
   }
 
-  urlFor(url) {
-    const t = this.settings.proxy;
-    if (!t) return url;
-    return t.includes('{url}') ? t.replace('{url}', encodeURIComponent(url)) : t + url;
-  }
-
   _netErr(e) {
     if (e && e.name === 'AbortError') return e;
-    const err = new Error('Netzwerkfehler: URL nicht erreichbar oder durch CORS blockiert – ggf. Proxy in den Einstellungen setzen.');
+    const err = new Error('Nicht erreichbar: direkter Zugriff und alle Proxy-Fallbacks fehlgeschlagen. Bitte URL prüfen (offline/ungültig) oder eigenen CORS-Proxy in den Einstellungen setzen.');
     err.cause = e;
     return err;
   }
 
   async _probe(item) {
-    const url = this.urlFor(item.url);
-    try {
-      const res = await fetch(url, { method: 'HEAD', signal: item._ac.signal });
-      if (res.ok) {
-        const len = res.headers.get('content-length');
-        item.size = len ? +len : 0;
-        item.acceptRanges = (res.headers.get('accept-ranges') || '').includes('bytes');
-        item.mime = res.headers.get('content-type') || '';
-        item.probed = true;
-        return;
-      }
-    } catch (e) {
-      if (e && e.name === 'AbortError') throw e;
-    }
-    const res = await fetch(url, { headers: { 'Range': 'bytes=0-0' }, signal: item._ac.signal }).catch(e => { throw this._netErr(e); });
-    if (res.status === 206) {
-      const m = /\/(\d+)/.exec(res.headers.get('content-range') || '');
-      if (m) item.size = +m[1];
-      item.acceptRanges = true;
+    const rest = this._candidates().filter(c => c !== item.via);
+    const candidates = item.via ? [item.via, ...rest] : rest;
+    let lastErr = null;
+    const apply = res => {
+      const len = res.headers.get('content-length');
+      item.size = len ? +len : 0;
+      item.acceptRanges = (res.headers.get('accept-ranges') || '').includes('bytes');
       item.mime = res.headers.get('content-type') || '';
-      try { res.body.cancel(); } catch {}
-    } else if (res.status === 200) {
-      item.size = +(res.headers.get('content-length') || 0) || 0;
-      item.acceptRanges = false;
-      try { res.body.cancel(); } catch {}
-    } else {
-      throw new Error('HTTP ' + res.status);
+    };
+    for (const via of candidates) {
+      const url = this.urlFor(item.url, via);
+      try {
+        const res = await fetch(url, { method: 'HEAD', signal: item._ac.signal });
+        if (res.ok) {
+          apply(res);
+          item.via = via;
+          item.probed = true;
+          return;
+        }
+        lastErr = new Error('HTTP ' + res.status);
+      } catch (e) {
+        if (e && e.name === 'AbortError') throw e;
+        lastErr = e;
+      }
+      try {
+        const res = await fetch(url, { headers: { 'Range': 'bytes=0-0' }, signal: item._ac.signal });
+        if (res.status === 206) {
+          apply(res);
+          const m = /\/(\d+)/.exec(res.headers.get('content-range') || '');
+          if (m) item.size = +m[1];
+          item.acceptRanges = true;
+          item.via = via;
+          item.probed = true;
+          try { res.body.cancel(); } catch {}
+          return;
+        }
+        if (res.status === 200) {
+          apply(res);
+          item.acceptRanges = false;
+          item.via = via;
+          item.probed = true;
+          try { res.body.cancel(); } catch {}
+          return;
+        }
+        lastErr = new Error('HTTP ' + res.status);
+        try { res.body.cancel(); } catch {}
+      } catch (e) {
+        if (e && e.name === 'AbortError') throw e;
+        lastErr = e;
+      }
     }
-    item.probed = true;
+    throw this._netErr(lastErr);
   }
 
   _planParts(item) {
@@ -303,7 +355,7 @@ export class DownloadEngine {
 
       let res;
       try {
-        res = await fetch(this.urlFor(item.url), { headers, signal: ac.signal });
+        res = await fetch(this.urlFor(item.url, item.via), { headers, signal: ac.signal });
       } catch (e) {
         if (dead()) return;
         throw this._netErr(e);

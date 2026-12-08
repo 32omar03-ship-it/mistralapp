@@ -245,6 +245,13 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 }
 .modal-card h2 { margin: 0; font-size: 1.1rem; }
 .modal-card label { display: flex; flex-direction: column; gap: 5px; font-size: 0.86rem; color: var(--text-dim); }
+.modal-card label.check-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.modal-card label.check-row input { width: 16px; height: 16px; accent-color: var(--accent); }
 .modal-card label input { color: var(--text); }
 .modal-card textarea { resize: vertical; font-family: ui-monospace, monospace; font-size: 0.8rem; }
 .modal-card code { background: var(--bar-track); border-radius: 4px; padding: 1px 5px; }

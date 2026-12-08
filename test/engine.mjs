@@ -16,6 +16,8 @@ const { getFile } = await import(path.join(root, 'js', 'db.js'));
 
 const PORT = 8098;
 const BASE = `http://127.0.0.1:${PORT}`;
+const APP_PORT = 8093;
+const APP_BASE = `http://127.0.0.1:${APP_PORT}`;
 const PATTERN = Buffer.alloc(1024 * 1024);
 for (let i = 0; i < PATTERN.length; i++) PATTERN[i] = i % 256;
 
@@ -28,6 +30,21 @@ function expectedSha(size) {
 }
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
+
+/* Simuliert Browser-CORS: Direktzugriffe auf den Testserver schlagen wie im
+   Browser mit TypeError fehl, Zugriffe über Proxies (mit den CORS-Headern)
+   funktionieren. */
+function withCorsBlocked(base, fn) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const u = String(input instanceof Request ? input.url : input);
+    if (u.startsWith(base)) {
+      return Promise.reject(new TypeError('Failed to fetch (simulierter CORS-Fehler)'));
+    }
+    return realFetch(input, init);
+  };
+  return fn().finally(() => { globalThis.fetch = realFetch; });
+}
 
 async function waitFor(engine, id, status, timeout = 60000) {
   const deadline = Date.now() + timeout;
@@ -55,7 +72,11 @@ function check(name, cond, extra = '') {
 
 async function main() {
   const server = spawn('node', [path.join(root, 'test', 'server.js'), root, String(PORT)], { stdio: 'inherit' });
-  await wait(800);
+  const appServer = spawn('node', [path.join(root, 'server.js')], {
+    stdio: 'inherit',
+    env: { ...process.env, PORT: String(APP_PORT) }
+  });
+  await wait(1000);
 
   try {
     // Test 1: Multi-Part-Download (3 MB, 8 Teile möglich → 6 Teile)
@@ -142,10 +163,62 @@ async function main() {
       const sha = await shaOfStoredFile(item.id);
       check('T5 Neustart ohne Range-Support liefert korrekte Datei', sha === expectedSha(size));
     }
+    // Test 6: Direktzugriff durch CORS blockiert → Fallback auf eigenen Proxy (mit Range)
+    await withCorsBlocked(BASE, async () => {
+      const engine = new DownloadEngine();
+      engine.setSettings({
+        ...DEFAULT_SETTINGS,
+        maxParts: 4,
+        pieceSize: 256 * 1024,
+        proxy: `${APP_BASE}/proxy?url={url}`,
+        publicProxies: null
+      });
+      await engine.init();
+      const size = 2 * 1024 * 1024;
+      const item = await engine.add(`${BASE}/file/${size}`);
+      await waitFor(engine, item.id, 'completed', 60000);
+      check('T6 Fallback auf eigenen Proxy', engine.items.get(item.id).via === `${APP_BASE}/proxy?url={url}`);
+      const sha = await shaOfStoredFile(item.id);
+      check('T6 SHA-256 korrekt über Proxy (Multi-Part + Range)', sha === expectedSha(size));
+    });
+
+    // Test 7: Direktzugriff durch CORS blockiert → Same-Origin-Proxy (/proxy)
+    await withCorsBlocked(BASE, async () => {
+      globalThis.location = { protocol: 'http:', origin: APP_BASE };
+      const engine = new DownloadEngine();
+      engine.setSettings({ ...DEFAULT_SETTINGS, maxParts: 2, pieceSize: 256 * 1024, proxy: '', publicProxies: null });
+      await engine.init();
+      const size = 1024 * 1024;
+      const item = await engine.add(`${BASE}/file/${size}`);
+      await waitFor(engine, item.id, 'completed', 60000);
+      check('T7 Fallback auf Same-Origin-Proxy', engine.items.get(item.id).via === `${APP_BASE}/proxy?url={url}`);
+      const sha = await shaOfStoredFile(item.id);
+      check('T7 SHA-256 korrekt über Same-Origin-Proxy', sha === expectedSha(size));
+      delete globalThis.location;
+    });
+
+    // Test 8: Direktzugriff durch CORS blockiert → öffentliche Proxy-Liste (hier lokal gemockt)
+    await withCorsBlocked(BASE, async () => {
+      const engine = new DownloadEngine();
+      engine.setSettings({
+        ...DEFAULT_SETTINGS,
+        maxParts: 1,
+        proxy: '',
+        allowPublicProxies: true,
+        publicProxies: [`${APP_BASE}/proxy?url={url}`]
+      });
+      await engine.init();
+      const size = 768 * 1024;
+      const item = await engine.add(`${BASE}/file/${size}`);
+      await waitFor(engine, item.id, 'completed', 60000);
+      const sha = await shaOfStoredFile(item.id);
+      check('T8 SHA-256 korrekt über öffentlichen Proxy-Fallback', sha === expectedSha(size));
+    });
   } catch (err) {
     failures.push('Unerwartet: ' + err.stack);
   } finally {
     server.kill();
+    appServer.kill();
   }
 
   if (failures.length) {

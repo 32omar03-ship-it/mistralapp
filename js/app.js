@@ -312,6 +312,7 @@ function openSettings() {
   $('setPieceSize').value = Math.round(s.pieceSize / 1024);
   $('setSpeedLimit').value = s.speedLimit;
   $('setProxy').value = s.proxy;
+  $('setPublicProxies').checked = s.allowPublicProxies !== false;
   $('settingsModal').classList.remove('hidden');
 }
 
@@ -321,7 +322,8 @@ async function saveSettingsFromForm() {
     maxParts: +$('setMaxParts').value,
     pieceSize: (+$('setPieceSize').value || 512) * 1024,
     speedLimit: +$('setSpeedLimit').value,
-    proxy: $('setProxy').value
+    proxy: $('setProxy').value,
+    allowPublicProxies: $('setPublicProxies').checked
   });
   $('settingsModal').classList.add('hidden');
   toast('Einstellungen gespeichert.');
