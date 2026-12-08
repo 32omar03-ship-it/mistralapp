@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="de" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Download Manager</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⬇️</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⬇️</span>
+      <h1>Download Manager</h1>
+    </div>
+    <div class="topbar-actions">
+      <button id="themeBtn" class="icon-btn" title="Theme wechseln">🌙</button>
+      <button id="settingsBtn" class="icon-btn" title="Einstellungen">⚙️</button>
+    </div>
+  </header>
+
+  <section class="add-bar">
+    <input id="urlInput" type="url" placeholder="Download-URL einfügen (https:// …)" autocomplete="off" spellcheck="false">
+    <button id="addBtn" class="primary">Hinzufügen</button>
+  </section>
+
+  <section class="toolbar">
+    <div class="group">
+      <button id="pauseAllBtn" title="Alle pausieren">⏸ Alle pausieren</button>
+      <button id="resumeAllBtn" title="Alle starten">▶ Alle starten</button>
+      <button id="clearFinishedBtn" title="Fertige entfernen">🧹 Fertige entfernen</button>
+      <button id="importBtn" title="Links importieren">📥 Import</button>
+      <button id="exportBtn" title="Links exportieren">📤 Export</button>
+    </div>
+    <div class="group">
+      <input id="searchInput" type="search" placeholder="Suchen …">
+      <select id="filterSelect" title="Kategorie">
+        <option value="alle">Alle Kategorien</option>
+        <option value="bild">Bilder</option>
+        <option value="video">Videos</option>
+        <option value="audio">Audio</option>
+        <option value="dokument">Dokumente</option>
+        <option value="archiv">Archive</option>
+        <option value="programm">Programme</option>
+        <option value="sonstiges">Sonstiges</option>
+      </select>
+      <select id="sortSelect" title="Sortieren">
+        <option value="date">Neueste zuerst</option>
+        <option value="name">Name</option>
+        <option value="size">Größe</option>
+      </select>
+    </div>
+  </section>
+
+  <main id="list" class="list"></main>
+
+  <footer class="stats">
+    <span id="statActive">0 aktiv</span>
+    <span id="statQueued">0 in Warteschlange</span>
+    <span id="statSpeed">0 B/s gesamt</span>
+    <span id="statCount">0 Downloads</span>
+  </footer>
+
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-card">
+      <h2>Einstellungen</h2>
+      <label>Gleichzeitige Downloads (1–5)
+        <input id="setMaxConcurrent" type="number" min="1" max="5" step="1">
+      </label>
+      <label>Teile pro Download (1–16)
+        <input id="setMaxParts" type="number" min="1" max="16" step="1">
+      </label>
+      <label>Stückgröße in KB (64–8192)
+        <input id="setPieceSize" type="number" min="64" max="8192" step="64">
+      </label>
+      <label>Geschwindigkeitslimit in KB/s (0 = aus)
+        <input id="setSpeedLimit" type="number" min="0" step="50">
+      </label>
+      <label>CORS-Proxy (optional, <code>{url}</code> = Platzhalter)
+        <input id="setProxy" type="text" placeholder="z. B. https://mein-proxy.example/?{url}" spellcheck="false">
+      </label>
+      <div class="modal-actions">
+        <button id="notifyBtn" type="button">🔔 Benachrichtigungen aktivieren</button>
+        <span class="spacer"></span>
+        <button id="settingsCancel" type="button">Abbrechen</button>
+        <button id="settingsSave" class="primary" type="button">Speichern</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="importModal" class="modal hidden">
+    <div class="modal-card">
+      <h2>Links importieren</h2>
+      <p class="hint">Eine URL pro Zeile. Vorhandene aktive Downloads werden übersprungen.</p>
+      <textarea id="importText" rows="10" spellcheck="false" placeholder="https://example.com/datei1.zip&#10;https://example.com/datei2.pdf"></textarea>
+      <div class="modal-actions">
+        <input id="importFile" type="file" accept=".txt,.csv,.list,text/plain" hidden>
+        <button id="importFileBtn" type="button">📄 Aus Datei laden</button>
+        <button id="importPasteBtn" type="button">📋 Aus Zwischenablage</button>
+        <span class="spacer"></span>
+        <button id="importCancel" type="button">Abbrechen</button>
+        <button id="importGo" class="primary" type="button">Importieren</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
