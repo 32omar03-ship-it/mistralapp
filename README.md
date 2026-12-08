@@ -40,6 +40,23 @@ dann greift automatisch der Fallback auf öffentliche CORS-Proxies.
 - **Speicherung**: Laufende Downloads (Teilstücke), fertige Dateien, Verlauf und Einstellungen liegen in IndexedDB und überleben einen Reload.
 - **Pausierte Downloads** werden beim Laden der Seite als pausiert markiert und können per „Alle starten“ fortgesetzt werden.
 
+## Fehlerbehebung
+
+**„Nicht erreichbar – alle X Wege fehlgeschlagen (…)“** – die Engine listet
+jetzt in der Klammer, welcher Weg warum scheiterte (z. B. `corsproxy.io: GET
+403 · direkt: Failed to fetch`). Daraus lässt sich ablesen:
+
+- `direkt: Failed to fetch` ist normal (CORS) – die Proxy-Fallbacks sind entscheidend.
+- Scheitern alle Proxies mit `403`/`429`: öffentlicher Proxy blockiert oder
+  Rate-Limit erreicht – eigenen Proxy eintragen oder später erneut versuchen
+  („▶ Start“ probiert alle Wege erneut).
+- `Zeitüberschreitung`: der Weg hat zu lange nicht geantwortet (Standard: 15 s
+  pro Sondierung, 120 s pro Teilstück) und wird übersprungen.
+- URL offline/ungültig: alle Wege scheitern mit Netzwerkfehlern.
+
+Empfehlung: App mit `npm start` starten – der mitgelieferte Same-Origin-Proxy
+löst CORS lokal und zuverlässig, ohne öffentliche Mittmänner.
+
 ## Tests
 
 Die Download-Engine wird mit Node und `fake-indexeddb` gegen einen lokalen

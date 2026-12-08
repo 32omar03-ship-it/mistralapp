@@ -20,8 +20,13 @@ const pad = n => String(n).padStart(20, '0');
 export const DEFAULT_PUBLIC_PROXIES = [
   'https://corsproxy.io/?url={url}',
   'https://api.codetabs.com/v1/proxy?quest={url}',
-  'https://api.allorigins.win/raw?url={url}'
+  'https://api.allorigins.win/raw?url={url}',
+  'https://test.cors.workers.dev/?{url}'
 ];
+
+const PROBE_TIMEOUT_MS = 15000;
+const PIECE_TIMEOUT_MS = 120000;
+const PIECE_RETRIES = 4;
 
 function sameOriginProxy() {
   if (typeof location === 'undefined') return null;
@@ -110,6 +115,24 @@ export class DownloadEngine {
     return via.includes('{url}') ? via.replace('{url}', encodeURIComponent(url)) : via + url;
   }
 
+  _signalWithTimeout(signal, ms) {
+    if (!AbortSignal.timeout) return signal;
+    try {
+      return AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : signal;
+    } catch {
+      return signal;
+    }
+  }
+
+  _labelFor(via) {
+    if (via === 'direct') return 'direkt';
+    try {
+      return new URL(String(via).replace('{url}', 'x')).host;
+    } catch {
+      return 'Proxy';
+    }
+  }
+
   async add(url, filename) {
     url = String(url || '').trim();
     if (!url) return null;
@@ -194,7 +217,7 @@ export class DownloadEngine {
 
   _netErr(e) {
     if (e && e.name === 'AbortError') return e;
-    const err = new Error('Nicht erreichbar: direkter Zugriff und alle Proxy-Fallbacks fehlgeschlagen. Bitte URL prüfen (offline/ungültig) oder eigenen CORS-Proxy in den Einstellungen setzen.');
+    const err = new Error('Nicht erreichbar: alle Wege fehlgeschlagen. Bitte Internetverbindung und URL prüfen oder eigenen CORS-Proxy in den Einstellungen setzen.');
     err.cause = e;
     return err;
   }
@@ -202,7 +225,8 @@ export class DownloadEngine {
   async _probe(item) {
     const rest = this._candidates().filter(c => c !== item.via);
     const candidates = item.via ? [item.via, ...rest] : rest;
-    let lastErr = null;
+    const probeMs = this.settings.probeTimeout || PROBE_TIMEOUT_MS;
+    const attempts = [];
     const apply = res => {
       const len = res.headers.get('content-length');
       item.size = len ? +len : 0;
@@ -212,20 +236,20 @@ export class DownloadEngine {
     for (const via of candidates) {
       const url = this.urlFor(item.url, via);
       try {
-        const res = await fetch(url, { method: 'HEAD', signal: item._ac.signal });
+        const res = await fetch(url, { method: 'HEAD', signal: this._signalWithTimeout(item._ac.signal, probeMs) });
         if (res.ok) {
           apply(res);
           item.via = via;
           item.probed = true;
           return;
         }
-        lastErr = new Error('HTTP ' + res.status);
+        attempts.push({ label: this._labelFor(via), msg: 'HEAD ' + res.status });
       } catch (e) {
-        if (e && e.name === 'AbortError') throw e;
-        lastErr = e;
+        if (item._ac.signal.aborted) throw e;
+        attempts.push({ label: this._labelFor(via), msg: e.name === 'TimeoutError' ? 'Zeitüberschreitung' : (e.message || 'Netzwerkfehler') });
       }
       try {
-        const res = await fetch(url, { headers: { 'Range': 'bytes=0-0' }, signal: item._ac.signal });
+        const res = await fetch(url, { headers: { 'Range': 'bytes=0-0' }, signal: this._signalWithTimeout(item._ac.signal, probeMs) });
         if (res.status === 206) {
           apply(res);
           const m = /\/(\d+)/.exec(res.headers.get('content-range') || '');
@@ -244,14 +268,15 @@ export class DownloadEngine {
           try { res.body.cancel(); } catch {}
           return;
         }
-        lastErr = new Error('HTTP ' + res.status);
+        attempts.push({ label: this._labelFor(via), msg: 'GET ' + res.status });
         try { res.body.cancel(); } catch {}
       } catch (e) {
-        if (e && e.name === 'AbortError') throw e;
-        lastErr = e;
+        if (item._ac.signal.aborted) throw e;
+        attempts.push({ label: this._labelFor(via), msg: e.name === 'TimeoutError' ? 'Zeitüberschreitung' : (e.message || 'Netzwerkfehler') });
       }
     }
-    throw this._netErr(lastErr);
+    const detail = attempts.map(a => `${a.label}: ${a.msg}`).join(' · ');
+    throw new Error(`Nicht erreichbar – alle ${attempts.length} Wege fehlgeschlagen (${detail}). Bitte URL und Internetverbindung prüfen oder eigenen CORS-Proxy in den Einstellungen setzen.`);
   }
 
   _planParts(item) {
@@ -353,12 +378,20 @@ export class DownloadEngine {
       const headers = {};
       if (part.end !== null || item.size) headers['Range'] = `bytes=${offset}-${part.end !== null ? part.end : ''}`;
 
-      let res;
+      let res = null, fetchErr = null;
       try {
-        res = await fetch(this.urlFor(item.url, item.via), { headers, signal: ac.signal });
+        res = await fetch(this.urlFor(item.url, item.via), {
+          headers,
+          signal: this._signalWithTimeout(ac.signal, PIECE_TIMEOUT_MS)
+        });
       } catch (e) {
-        if (dead()) return;
-        throw this._netErr(e);
+        fetchErr = e;
+      }
+      if (!res) {
+        if (dead() || ac.signal.aborted) return;
+        if (++attempt > PIECE_RETRIES) throw this._netErr(fetchErr);
+        await sleep(1000 * attempt);
+        continue;
       }
 
       if (res.status === 200 && offset > 0) {
@@ -367,7 +400,16 @@ export class DownloadEngine {
         err.resumeReset = true;
         throw err;
       }
-      if (res.status !== 200 && res.status !== 206) throw new Error('HTTP ' + res.status);
+      if (res.status !== 200 && res.status !== 206) {
+        const status = res.status;
+        try { res.body.cancel(); } catch {}
+        if (status >= 500 || status === 429) {
+          if (++attempt > PIECE_RETRIES) throw new Error('HTTP ' + status + ' nach ' + PIECE_RETRIES + ' Versuchen.');
+          await sleep(1000 * attempt);
+          continue;
+        }
+        throw new Error('HTTP ' + status);
+      }
 
       const reader = res.body.getReader();
       let buf = [], bufLen = 0, pieceStart = offset;
@@ -395,7 +437,7 @@ export class DownloadEngine {
       }
       if (part.end === null) return;
       if (part.received >= part.end - part.start + 1) return;
-      if (++attempt > 3) throw new Error('Download nach 4 Versuchen fehlgeschlagen (Teil ' + (part.start) + ').');
+      if (++attempt > PIECE_RETRIES) throw new Error('Download nach ' + (PIECE_RETRIES + 1) + ' Versuchen fehlgeschlagen (Teil ab ' + part.start + ' Bytes).');
       await sleep(1000 * attempt);
     }
   }
@@ -427,6 +469,10 @@ export class DownloadEngine {
   resume(id) {
     const it = this.items.get(id);
     if (!it || it.status === 'completed' || it.status === 'downloading') return;
+    if (it.status === 'error') {
+      it.probed = false;
+      it.via = null;
+    }
     it.status = 'queued';
     it.error = null;
     db.putItem(this._serial(it));

@@ -92,6 +92,10 @@ function serveFile(req, res, size, slow, noRange) {
 
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  if (url.pathname === '/hang') {
+    req.on('close', () => {});
+    return;
+  }
   const m = url.pathname.match(/^\/(slow|no)?file\/(\d+)$/);
   if (m) {
     const delay = m[1] === 'slow' ? Math.min(5000, +url.searchParams.get('delay') || 25) : 0;

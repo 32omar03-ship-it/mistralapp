@@ -214,6 +214,25 @@ async function main() {
       const sha = await shaOfStoredFile(item.id);
       check('T8 SHA-256 korrekt über öffentlichen Proxy-Fallback', sha === expectedSha(size));
     });
+    // Test 9: Hängender eigener Proxy → Zeitüberschreitung → Fallback auf öffentlichen Proxy
+    await withCorsBlocked(BASE, async () => {
+      const engine = new DownloadEngine();
+      engine.setSettings({
+        ...DEFAULT_SETTINGS,
+        maxParts: 1,
+        probeTimeout: 1000,
+        proxy: `${BASE}/hang?url={url}`,
+        allowPublicProxies: true,
+        publicProxies: [`${APP_BASE}/proxy?url={url}`]
+      });
+      await engine.init();
+      const size = 768 * 1024;
+      const item = await engine.add(`${BASE}/file/${size}`);
+      await waitFor(engine, item.id, 'completed', 60000);
+      check('T9 Fallback nach Proxy-Timeout', engine.items.get(item.id).via === `${APP_BASE}/proxy?url={url}`);
+      const sha = await shaOfStoredFile(item.id);
+      check('T9 SHA-256 korrekt nach Timeout-Fallback', sha === expectedSha(size));
+    });
   } catch (err) {
     failures.push('Unerwartet: ' + err.stack);
   } finally {
