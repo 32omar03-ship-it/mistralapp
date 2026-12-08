@@ -18,9 +18,9 @@ const MAX_CONCURRENT = 5;
 const pad = n => String(n).padStart(20, '0');
 
 export const DEFAULT_PUBLIC_PROXIES = [
-  'https://corsproxy.io/?url={url}',
-  'https://api.codetabs.com/v1/proxy?quest={url}',
   'https://api.allorigins.win/raw?url={url}',
+  'https://api.codetabs.com/v1/proxy?quest={url}',
+  'https://api.cors.lol/?url={url}',
   'https://test.cors.workers.dev/?{url}'
 ];
 

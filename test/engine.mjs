@@ -233,6 +233,36 @@ async function main() {
       const sha = await shaOfStoredFile(item.id);
       check('T9 SHA-256 korrekt nach Timeout-Fallback', sha === expectedSha(size));
     });
+
+    // Test 10: Python-Server (server.py) als Same-Origin-Proxy, Multi-Part mit Range
+    {
+      const PY_PORT = 8092;
+      const PY_BASE = `http://127.0.0.1:${PY_PORT}`;
+      const pyServer = spawn('python3', [path.join(root, 'server.py'), String(PY_PORT)], { stdio: 'inherit' });
+      await wait(1200);
+      try {
+        await withCorsBlocked(BASE, async () => {
+          const engine = new DownloadEngine();
+          engine.setSettings({
+            ...DEFAULT_SETTINGS,
+            maxParts: 4,
+            pieceSize: 256 * 1024,
+            proxy: '',
+            allowPublicProxies: true,
+            publicProxies: [`${PY_BASE}/proxy?url={url}`]
+          });
+          await engine.init();
+          const size = 2 * 1024 * 1024;
+          const item = await engine.add(`${BASE}/file/${size}`);
+          await waitFor(engine, item.id, 'completed', 60000);
+          check('T10 Fallback auf Python-Proxy', engine.items.get(item.id).via === `${PY_BASE}/proxy?url={url}`);
+          const sha = await shaOfStoredFile(item.id);
+          check('T10 SHA-256 korrekt über Python-Proxy (Multi-Part + Range)', sha === expectedSha(size));
+        });
+      } finally {
+        pyServer.kill();
+      }
+    }
   } catch (err) {
     failures.push('Unerwartet: ' + err.stack);
   } finally {

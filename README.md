@@ -21,16 +21,18 @@ Ein Download-Manager als Web-App (Single Page, Vanilla JavaScript, keine Abhäng
 
 ## Starten
 
+**Empfohlen** (integrierter Proxy, keine weiteren Abhängigkeiten):
+
 ```bash
-cd download-manager-webapp
-npm start          # = node server.js, Port via PORT=8080 änderbar
+python3 server.py          # oder: npm start (Node), Port via PORT=8080
 ```
 
-Danach http://localhost:8080 öffnen. Bei diesem Start löst der integrierte
-Same-Origin-Proxy (`/proxy?url=…`) CORS-Probleme automatisch, ohne Dritte.
+Danach http://localhost:8080 öffnen. Der Same-Origin-Proxy (`/proxy?url=…`)
+löst CORS-Probleme automatisch und lokal – ohne Dritte.
 
-Alternativ reicht jeder statische Server (z. B. `python3 -m http.server 8080`);
-dann greift automatisch der Fallback auf öffentliche CORS-Proxies.
+**Nicht verwenden:** `python3 -m http.server` – dieser liefert die App zwar
+aus, hat aber keinen `/proxy`-Endpunkt (Fehlerbild: `localhost:8080: 404`),
+und die öffentlichen CORS-Proxies sind unzuverlässig.
 
 > Hinweis: Die App benötigt einen HTTP-Server (kein `file://`), da sie ES-Module und IndexedDB verwendet.
 
@@ -47,9 +49,11 @@ jetzt in der Klammer, welcher Weg warum scheiterte (z. B. `corsproxy.io: GET
 403 · direkt: Failed to fetch`). Daraus lässt sich ablesen:
 
 - `direkt: Failed to fetch` ist normal (CORS) – die Proxy-Fallbacks sind entscheidend.
-- Scheitern alle Proxies mit `403`/`429`: öffentlicher Proxy blockiert oder
-  Rate-Limit erreicht – eigenen Proxy eintragen oder später erneut versuchen
-  („▶ Start“ probiert alle Wege erneut).
+- `localhost:8080: 404`: die App läuft ohne den mitgelieferten Proxy (z. B. via
+  `python3 -m http.server`). Starten stattdessen mit `python3 server.py` oder `npm start`.
+- Scheitern alle öffentlichen Proxies (`403`/`401`/`429`/Zeitüberschreitung):
+  öffentliche Anbieter sind teils hinter Login oder ratenlimitiert – eigenen
+  Proxy eintragen oder später erneut versuchen („▶ Start“ probiert alle Wege erneut).
 - `Zeitüberschreitung`: der Weg hat zu lange nicht geantwortet (Standard: 15 s
   pro Sondierung, 120 s pro Teilstück) und wird übersprungen.
 - URL offline/ungültig: alle Wege scheitern mit Netzwerkfehlern.
@@ -75,7 +79,8 @@ ohne Range-Unterstützung – jeweils mit SHA-256-Verifikation der assembled Dat
 ## Struktur
 
 ```
-server.js           – Entwicklungsserver mit integriertem CORS-Proxy (/proxy)
+server.py           – Entwicklungsserver mit integriertem CORS-Proxy (Python, Standardbibliothek)
+server.js           – Entwicklungsserver mit integriertem CORS-Proxy (/proxy, Node)
 index.html          – Benutzeroberfläche
 css/style.css       – Styling (dunkel/hell)
 js/db.js            – IndexedDB-Zugriffsschicht
